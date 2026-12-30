@@ -327,6 +327,7 @@ typedef struct keyword {
 	int Length; /* The number of symbols */
 	int hits;   /* if collecting statistics */
 	int best;   /* if collecting statistics */
+	int64 rule_id;
 	struct keyword *OutputNext;
 } KW;
 
@@ -778,7 +779,7 @@ int output_rule_statistics(RULE_PARAM *, ERR_PARAM *, char *, DS_Handle);
 ENTRY **create_lexicon(PAGC_GLOBAL *, const char *, const char *);
 void destroy_lexicon(ENTRY **);
 void destroy_def_list(DEF *);
-ENTRY *find_entry(ENTRY **, char *);
+ENTRY *find_entry(ENTRY **, const char *);
 DEF *create_def(SYMB, char *, int, int, ERR_PARAM *);
 
 /* err_param.c */

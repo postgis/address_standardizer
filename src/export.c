@@ -370,7 +370,7 @@ copy_standard(STAND_PARAM *stand, SYMB output_sym, int fld, int lex_pos, int has
 	text_len = strlen(text);
 	if (*dest != SENTINEL)
 		extra = 1;
-	else if (output_sym == UNITT && !has_unit_header)
+	else if (output_sym == UNITT && !has_unit_header && *text != '#')
 		extra = 2;
 	else if (output_sym == BOXT)
 		extra = 4;
@@ -400,7 +400,7 @@ copy_standard(STAND_PARAM *stand, SYMB output_sym, int fld, int lex_pos, int has
 		}
 		char_append(separator, dest, text, MAXFLDLEN);
 	}
-	else if (output_sym == UNITT && !has_unit_header)
+	else if (output_sym == UNITT && !has_unit_header && *text != '#')
 	{
 		append_string_to_max(dest, "# ", MAXFLDLEN);
 		append_string_to_max(dest, text, MAXFLDLEN);

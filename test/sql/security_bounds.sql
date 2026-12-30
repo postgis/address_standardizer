@@ -368,5 +368,121 @@ WHERE e.extname = 'address_standardizer_data_us'
   AND cl.relkind = 'S'
   AND cl.relname IN ('us_lex_id_seq', 'us_gaz_id_seq', 'us_rules_id_seq');
 
+-- Reject malformed integer tokens, overflow, and tokens after a leading -1 terminator.
+CREATE TEMP TABLE t_bad_parse_rule(id serial, rule text);
+DO $bad_parse_rules$
+DECLARE
+	bad_rule text;
+	rejected boolean;
+BEGIN
+	FOREACH bad_rule IN ARRAY ARRAY[
+		'1 -1 5 -1 1 17abc',
+		'1 -1 5 -1 1 17 abc',
+		'1 -1 5 -1 1 4294967313',
+		'-1 6'
+	] LOOP
+		TRUNCATE t_bad_parse_rule;
+		INSERT INTO t_bad_parse_rule(rule) VALUES (bad_rule);
+		rejected := false;
+		BEGIN
+			PERFORM standardize_address('us_lex', 'us_gaz', 't_bad_parse_rule', '1 Main St', 'Boston, MA');
+		EXCEPTION WHEN OTHERS THEN
+			rejected := true;
+		END;
+		IF NOT rejected THEN
+			RAISE EXCEPTION 'malformed rule accepted: %', bad_rule;
+		END IF;
+	END LOOP;
+END
+$bad_parse_rules$;
+
+\pset format unaligned
+-- Debug rule attribution must report the winning build_key (not first LIKE match)
+-- and emit rule_id = -1 for composite multi-rule candidates.
+CREATE TEMP TABLE t_dbg_attr_rules(id serial, rule text);
+INSERT INTO t_dbg_attr_rules(id, rule) VALUES
+	(10, '0 1 -1 1 5 -1 1 16'),
+	(20, '0 1 -1 1 5 -1 1 17');
+SELECT (r->>'rule_id')::bigint AS win_id, (r->>'rule_weight')::int AS win_weight
+FROM jsonb(debug_standardize_address('us_lex', 'us_gaz', 't_dbg_attr_rules', '1 MAIN', '')) AS d,
+     jsonb_array_elements(d->'rules') AS r
+WHERE (r->>'no')::int = 0;
+
+CREATE TEMP TABLE t_dbg_comp_rules(id serial, rule text);
+INSERT INTO t_dbg_comp_rules(id, rule) VALUES
+	(1, '0 -1 1 -1 3 17'),
+	(2, '1 -1 5 -1 2 17');
+SELECT (r->>'rule_id')::bigint AS comp_rule_id
+FROM jsonb(debug_standardize_address('us_lex', 'us_gaz', 't_dbg_comp_rules', '1 MAIN', '')) AS d,
+     jsonb_array_elements(d->'rules') AS r
+WHERE (r->>'no')::int = 0;
+
+CREATE TEMP TABLE t_dbg_text_id_rules(id text, rule text);
+INSERT INTO t_dbg_text_id_rules(id, rule) VALUES
+	('r01', '0 1 -1 1 5 -1 1 16'),
+	('r02', '0 1 -1 1 5 -1 1 17');
+SELECT house_num, name, (r->>'rule_id')::bigint AS text_rule_id, r->>'rule_string' AS text_rule_string
+FROM standardize_address('us_lex', 'us_gaz', 't_dbg_text_id_rules', '1 MAIN', ''),
+     jsonb(debug_standardize_address('us_lex', 'us_gaz', 't_dbg_text_id_rules', '1 MAIN', '')) AS d,
+     jsonb_array_elements(d->'rules') AS r
+WHERE (r->>'no')::int = 0;
+
+-- Equal-weight ties must follow native integer ORDER BY (2 before 10), not text order.
+CREATE TEMP TABLE t_dbg_order_rules(id int, rule text);
+INSERT INTO t_dbg_order_rules(id, rule) VALUES
+	(10, '0 1 -1 1 0 -1 1 17'),
+	(2, '0 1 -1 1 5 -1 1 17');
+SELECT house_num, name, building, (r->>'rule_id')::bigint AS order_rule_id
+FROM standardize_address('us_lex', 'us_gaz', 't_dbg_order_rules', '1 MAIN', ''),
+     jsonb(debug_standardize_address('us_lex', 'us_gaz', 't_dbg_order_rules', '1 MAIN', '')) AS d,
+     jsonb_array_elements(d->'rules') AS r
+WHERE (r->>'no')::int = 0;
+
+-- Whole-value numeric(12,2) rule IDs preserve integer attribution.
+CREATE TEMP TABLE t_dbg_numeric_id_rules(id numeric(12,2), rule text);
+INSERT INTO t_dbg_numeric_id_rules(id, rule) VALUES
+	(10.00, '0 1 -1 1 5 -1 1 17');
+SELECT (r->>'rule_id')::bigint AS numeric_rule_id
+FROM jsonb(debug_standardize_address('us_lex', 'us_gaz', 't_dbg_numeric_id_rules', '1 MAIN', '')) AS d,
+     jsonb_array_elements(d->'rules') AS r
+WHERE (r->>'no')::int = 0;
+
+-- Encoding-aware state boundaries, NB province, ON/CA disambiguation, and # units.
+SELECT t.addr, p.city, p.state, p.country, p.zip
+FROM (VALUES
+	('1 Main St, Criciúma'),
+	('1 Main St, Boston—MA 02109'),
+	(U&'1 Main St, Boston\202FMA 02109'),
+	(U&'1 Main St, Boston\00B7MA 02109'),
+	(U&'1 Main St, Toronto\00A0ON, CA'),
+	(U&'1 Main St, Boston, MA 02108 United\00A0States'),
+	('100 Main St, Moncton, NB'),
+	('100 Main St, Toronto, ON, CA'),
+	('100 Main St, Ontario, CA')
+) AS t(addr)
+CROSS JOIN LATERAL parse_address(t.addr) AS p;
+SELECT p.city, p.state, p.zip
+FROM (VALUES
+	(U&'1 Main St, Boston\0085MA 02109'),
+	(U&'1 Main St, Boston\1680MA 02109'),
+	(U&'1 Main St, Boston\2028MA 02109'),
+	(U&'1 Main St, Boston\2029MA 02109'),
+	(U&'1 Main St, Boston\3001MA 02109'),
+	(U&'1 Main St, Boston\FF0CMA 02109')
+) AS t(addr)
+CROSS JOIN LATERAL parse_address(t.addr) AS p;
+SELECT s.house_num, s.name, s.suftype, s.unit
+FROM (VALUES ('123 Main St #A'), ('123 Main St #E')) AS t(addr)
+CROSS JOIN LATERAL standardize_address('us_lex', 'us_gaz', 'us_rules', t.addr, 'Boston, MA') AS s;
+
+-- Adding a BRASIL nation alias to a US/CA gazetteer must not trigger raw BR macro mode.
+CREATE TEMP VIEW us_gaz_with_brasil AS
+	SELECT seq, word, stdword, token FROM us_gaz
+	UNION ALL
+	SELECT 1, 'BRASIL', 'BRASIL', 12;
+SELECT city, state, postcode, country
+FROM standardize_address('us_lex', 'us_gaz_with_brasil', 'us_rules', '1 Main St', 'Boston, MA 02108 United States');
+\pset format aligned
+
 SELECT 'security_bounds_ok';
 -- End of security bounds regression.

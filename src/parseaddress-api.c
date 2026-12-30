@@ -21,14 +21,21 @@
 #if PCRE_VERSION <= 1
 #include <pcre.h>
 #define PARSE_CASELESS PCRE_CASELESS
+#define PARSE_UCP (PCRE_UTF8 | PCRE_UCP)
 #else
 #define PCRE2_CODE_UNIT_WIDTH 8
 #include <pcre2.h>
 #define PARSE_CASELESS PCRE2_CASELESS
+#ifdef PCRE2_MATCH_INVALID_UTF
+#define PARSE_UCP ((int)(PCRE2_UTF | PCRE2_UCP | PCRE2_MATCH_INVALID_UTF))
+#else
+#define PARSE_UCP ((int)(PCRE2_UTF | PCRE2_UCP))
+#endif
 #endif
 
 #include "parseaddress-api.h"
 #ifndef PAGC_STANDALONE
+#include "mb/pg_wchar.h"
 #include "miscadmin.h"
 #endif
 #include "utils/memutils.h"
@@ -52,7 +59,7 @@ static bool extract_trailing_country(char *s, char *country_code);
 
 static const char *const us_zip_regex = "\\b(\\d{5})[-\\s]{0,1}?(\\d{0,4})?$";
 static const char *const canada_zip_regex = "\\b([a-z]\\d[a-z]\\s?\\d[a-z]\\d)$";
-static const char *const canada_province_regex = "^(?-xism:(?i:(?=[abmnopqsy])(?:n[ltsu]|[am]b|[bq]c|on|pe|sk|yt)))$";
+static const char *const canada_province_regex = "^(?-xism:(?i:(?=[abmnopqsy])(?:n[blstu]|[am]b|[bq]c|on|pe|sk|yt)))$";
 #define US_CA_STATE_PATTERN \
 	"(?-xism:(?i:(?=[abcdfghiklmnopqrstuvwy])(?:a(?:l(?:a(?:bam|sk)a|berta)?|mer(?:ican)?\\ samoa|r(?:k(?:ansas)?|izona)?|[kszb])|s(?:a(?:moa|skatchewan)|outh\\ (?:carolin|dakot)a|\\ (?:carolin|dakot)a|[cdk])|c(?:a(?:lif(?:ornia)?)?|o(?:nn(?:ecticut)?|lorado)?|t)|d(?:e(?:la(?:ware)?)?|istrict\\ of\\ columbia|c)|f(?:l(?:(?:orid)?a)?|ederal\\ states\\ of\\ micronesia|m)|m(?:i(?:c(?:h(?:igan)?|ronesia)|nn(?:esota)?|ss(?:(?:issipp|our)i)?)?|a(?:r(?:shall(?:\\ is(?:l(?:and)?)?)?|yland)|ss(?:achusetts)?|ine|nitoba)?|o(?:nt(?:ana)?)?|[ehdnstpb])|g(?:u(?:am)?|(?:eorgi)?a)|h(?:awai)?i|i(?:d(?:aho)?|l(?:l(?:inois)?)?|n(?:d(?:iana)?)?|(?:ow)?a)|k(?:(?:ansa)?s|(?:entuck)?y)|l(?:a(?:b(?:ra|or)dor)?|ouisiana)|n(?:e(?:w(?:\\ (?:foundland(?:\\ and\\ lab(?:ra|or)dor)?|hampshire|jersey|mexico|(?:yor|brunswic)k)|foundland(?:\\ and\\ lab(?:ra|or)dor)?)|(?:brask|vad)a)?|o(?:rth(?:\\ (?:mariana(?:\\ is(?:l(?:and)?)?)?|(?:carolin|dakot)a)|west\\ territor(?:ies|y))|va\\ scotia)|\\ (?:carolin|dakot)a|u(?:navut)?|[vhjmycdblsf]|w?t)|o(?:h(?:io)?|k(?:lahoma)?|r(?:egon)?|n(?:t(?:ario)?)?)|p(?:a(?:lau)?|e(?:nn(?:sylvania)?|i)?|r(?:ince\\ edward\\ island)?|w|uerto\\ rico)|r(?:hode\\ island|i)|t(?:e(?:nn(?:essee)?|xas)|[nx])|ut(?:ah)?|v(?:i(?:rgin(?:\\ islands|ia))?|(?:ermon)?t|a)|w(?:a(?:sh(?:ington)?)?|i(?:sc(?:onsin)?)?|y(?:oming)?|(?:est)?\\ virginia|v)|b(?:ritish\\ columbia|c)|q(?:uebe)?c|y(?:ukon|t))))$"
 static const char *const us_ca_state_regex = "\\b" US_CA_STATE_PATTERN;
@@ -65,6 +72,10 @@ typedef struct country_alias {
 static const CountryAlias country_aliases[] = {
 #include "parseaddress-countries.h"
 };
+
+static bool
+is_ascii_alpha(unsigned char c)
+{ return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); }
 
 static int
 is_parse_separator(unsigned char c)
@@ -89,7 +100,7 @@ normalize_address_input(char *s)
 	{
 		unsigned char current = (s[read_pos] == '.') ? ' ' : (unsigned char)s[read_pos];
 
-		if (isspace(current))
+		if (current < 0x80 && isspace(current))
 		{
 			if (!write_pos || previous_was_space)
 				continue;
@@ -105,7 +116,7 @@ normalize_address_input(char *s)
 		write_pos++;
 	}
 
-	if (write_pos && isspace((unsigned char)s[write_pos - 1]))
+	if (write_pos && (unsigned char)s[write_pos - 1] < 0x80 && isspace((unsigned char)s[write_pos - 1]))
 		write_pos--;
 
 	s[write_pos] = '\0';
@@ -121,25 +132,44 @@ normalize_country_token(const char *src, char *dst, size_t dst_size)
 	if (!src || !dst || !dst_size)
 		return 0;
 
-	for (; *src != '\0' && write_pos + 1 < dst_size; src++)
+	while (*src != '\0' && write_pos + 1 < dst_size)
 	{
 		unsigned char current = (unsigned char)*src;
+		size_t sep_len = 0;
 
-		if (isalpha(current))
+		if (current < 0x80)
 		{
-			dst[write_pos++] = (char)toupper(current);
-			previous_was_space = false;
-			continue;
+			if (isspace(current) || ispunct(current))
+				sep_len = 1;
+		}
+		else
+		{
+			int ovect[OVECCOUNT];
+
+			if (match("^[\\s\\p{P}\\x{200B}]+", src, ovect, PARSE_UCP) > 0 && ovect[1] > 0)
+				sep_len = (size_t)ovect[1];
 		}
 
-		if (isspace(current) || ispunct(current))
+		if (sep_len > 0)
 		{
+			src += sep_len;
 			if (!write_pos || previous_was_space)
 				continue;
 
 			dst[write_pos++] = ' ';
 			previous_was_space = true;
+			continue;
 		}
+		if (is_ascii_alpha(current))
+		{
+			if (current >= 'a' && current <= 'z')
+				current = (unsigned char)(current - ('a' - 'A'));
+			dst[write_pos++] = (char)current;
+			previous_was_space = false;
+			src++;
+			continue;
+		}
+		src++;
 	}
 
 	if (write_pos && dst[write_pos - 1] == ' ')
@@ -182,6 +212,21 @@ country_code_from_name(const char *country_name)
  * erasing ordinary trailing qualifiers, and still supports short ZIP fragments
  * once they are paired with a valid trailing state/province.
  */
+static int
+match_us_ca_state_tail(const char *s, int *ovect)
+{ return match(us_ca_state_regex, s, ovect, PARSE_CASELESS | PARSE_UCP); }
+
+static bool
+ends_with_canada_province_code(const char *s)
+{
+	int ovect[OVECCOUNT];
+
+	if (!s || *s == '\0')
+		return false;
+
+	return match("\\b(?:AB|BC|MB|NB|NL|NS|NT|NU|ON|PE|QC|SK|YT)$", s, ovect, PARSE_CASELESS | PARSE_UCP) > 0;
+}
+
 static bool
 ends_with_postal_macro(const char *s)
 {
@@ -208,7 +253,7 @@ ends_with_postal_macro(const char *s)
 	*(state_probe + macro_ovect[0]) = '\0';
 	(void)clean_trailing_punct(state_probe);
 
-	rc = match(us_ca_state_regex, state_probe, macro_ovect, PARSE_CASELESS);
+	rc = match_us_ca_state_tail(state_probe, macro_ovect);
 	pfree(state_probe);
 
 	return rc > 0;
@@ -222,7 +267,7 @@ ends_with_supported_macro(const char *s)
 	if (ends_with_postal_macro(s))
 		return true;
 
-	return match(us_ca_state_regex, s, macro_ovect, PARSE_CASELESS) > 0;
+	return match_us_ca_state_tail(s, macro_ovect) > 0;
 }
 
 static bool
@@ -236,12 +281,8 @@ is_us_ca_state_token(const char *token)
 	return match(us_ca_state_exact_regex, token, state_ovect, PARSE_CASELESS) > 0;
 }
 
-static bool
-is_country_char(unsigned char c)
-{ return isalpha(c) || c == ' ' || c == '\t' || c == ',' || c == '\'' || c == '-'; }
-
 /*
- * Strip a trailing country token with a bounded backward scan so long inputs
+ * Strip a trailing country token with a bounded suffix scan so long inputs
  * never trigger regex backtracking. State/province abbreviations that collide
  * with ISO country codes (for example PA, CA) require a preceding postal code.
  */
@@ -250,79 +291,53 @@ extract_trailing_country(char *s, char *country_code)
 {
 	size_t len;
 	size_t scan_limit;
-	size_t cand_starts[12];
-	size_t cand_seps[12];
-	size_t ncand = 0;
-	int state_ovect[OVECCOUNT];
+	size_t pos;
+	int ovect[OVECCOUNT];
 	int full_state_start = -1;
-	bool saw_letter = false;
 
 	if (!s || !country_code)
 		return false;
 
 	len = strlen(s);
-	if (len < 2 || !isalpha((unsigned char)s[len - 1]))
+	if (len < 2 || !is_ascii_alpha((unsigned char)s[len - 1]))
 		return false;
 
-	if (match(us_ca_state_regex, s, state_ovect, PARSE_CASELESS) > 0)
-		full_state_start = state_ovect[0];
+	if (match_us_ca_state_tail(s, ovect) > 0)
+		full_state_start = ovect[0];
 
-	scan_limit = len > 64 ? len - 64 : 0;
-	for (size_t pos = len; pos > scan_limit; pos--)
-	{
-		unsigned char ch = (unsigned char)s[pos - 1];
-
-		if (isalpha(ch))
-		{
-			saw_letter = true;
-			continue;
-		}
-		if (saw_letter && (isspace(ch) || ch == ','))
-		{
-			size_t sep_pos = pos - 1;
-			size_t cand_start = pos;
-
-			while (sep_pos > 0 && (isspace((unsigned char)s[sep_pos - 1]) || s[sep_pos - 1] == ','))
-				sep_pos--;
-			if (sep_pos > 0 && ncand < lengthof(cand_starts))
-			{
-				cand_seps[ncand] = sep_pos;
-				cand_starts[ncand] = cand_start;
-				ncand++;
-			}
-			pos = sep_pos + 1;
-			saw_letter = false;
-			if (pos <= scan_limit || pos < 2 || !is_country_char((unsigned char)s[pos - 2]))
-				break;
-			continue;
-		}
-		if (!is_country_char(ch))
-			break;
-	}
+	scan_limit = len > 68 ? len - 68 : 0;
+	if (match("(?<![A-Za-z,'\\s\\x{200B}-])[A-Za-z,'\\s\\x{200B}-]+\\z", s + scan_limit, ovect, PARSE_UCP) <= 0 ||
+	    ovect[0] < 0)
+		return false;
 
 	/* Try longest suffix first (e.g. "United States of America" before "America"). */
-	for (size_t idx = ncand; idx > 0; idx--)
+	pos = scan_limit + (size_t)ovect[0];
+	while (match("[\\s,\\x{200B}]+", s + pos, ovect, PARSE_UCP) > 0 && ovect[0] >= 0 && ovect[1] > ovect[0])
 	{
-		size_t sep_pos = cand_seps[idx - 1];
-		const char *candidate = s + cand_starts[idx - 1];
+		size_t sep_pos = pos + (size_t)ovect[0];
+		size_t cand_start = pos + (size_t)ovect[1];
+		const char *candidate;
 		const char *matched_country_code;
 		char saved;
 		bool valid;
 
-		if (len - cand_starts[idx - 1] < 2)
+		pos = cand_start;
+		if (sep_pos == 0 || len - cand_start < 2)
 			continue;
 		/* Never split inside a trailing recognized state/territory name (e.g. "North Mariana Is"). */
 		if (full_state_start >= 0 && full_state_start < (int)sep_pos)
 			continue;
 
+		candidate = s + cand_start;
 		matched_country_code = country_code_from_name(candidate);
 		if (!matched_country_code)
 			continue;
 
 		saved = s[sep_pos];
 		s[sep_pos] = '\0';
-		valid = (len - cand_starts[idx - 1] == 2 && is_us_ca_state_token(candidate))
-			    ? ends_with_postal_macro(s)
+		valid = (len - cand_start == 2 && is_us_ca_state_token(candidate))
+			    ? (ends_with_postal_macro(s) ||
+			       (strcmp(matched_country_code, "CA") == 0 && ends_with_canada_province_code(s)))
 			    : ends_with_supported_macro(s);
 		if (!valid)
 		{
@@ -381,23 +396,28 @@ get_state_regex(const char *st)
 int
 clean_trailing_punct(char *s)
 {
-	size_t trim_pos;
+	size_t len;
+	unsigned char last;
+	int ovect[OVECCOUNT];
 	int ret = 0;
 
 	if (!s || *s == '\0')
 		return 0;
 
-	trim_pos = strlen(s);
-	while (trim_pos > 0)
+	len = strlen(s);
+	last = (unsigned char)s[len - 1];
+	if (is_ascii_alpha(last) || (last >= '0' && last <= '9'))
+		return 0;
+
+	if (match("(?<![\\s\\p{P}\\x{00AD}\\x{200B}$+<=>^`|~])[\\s\\p{P}\\x{00AD}\\x{200B}$+<=>^`|~]+\\z",
+		  s,
+		  ovect,
+		  PARSE_UCP) > 0 &&
+	    ovect[0] >= 0)
 	{
-		char trailing = s[--trim_pos];
-
-		if (!is_parse_separator((unsigned char)trailing))
-			break;
-
-		if (trailing == ',')
+		if (memchr(s + ovect[0], ',', len - (size_t)ovect[0]) != NULL)
 			ret = 1;
-		s[trim_pos] = '\0';
+		s[ovect[0]] = '\0';
 	}
 	return ret;
 }
@@ -470,7 +490,8 @@ match(const char *pattern, const char *s, int *ovect, int options)
 	CHECK_FOR_INTERRUPTS();
 #endif
 
-	re = pcre2_compile((PCRE2_SPTR8)pattern, PCRE2_ZERO_TERMINATED, options, &errorcode, &erroffset, NULL);
+	re =
+	    pcre2_compile((PCRE2_SPTR8)pattern, PCRE2_ZERO_TERMINATED, (uint32_t)options, &errorcode, &erroffset, NULL);
 	if (!re)
 		return -99;
 
@@ -492,6 +513,15 @@ match(const char *pattern, const char *s, int *ovect, int options)
 	pcre2_set_depth_limit(mctx, 10000);
 
 	rc = pcre2_match(re, (PCRE2_SPTR8)s, length, 0, 0, match_data, mctx);
+#ifndef PCRE2_MATCH_INVALID_UTF
+	if (rc < PCRE2_ERROR_NOMATCH && (options & PARSE_UCP))
+	{
+		pcre2_match_context_free(mctx);
+		pcre2_code_free(re);
+		pcre2_match_data_free(match_data);
+		return match(pattern, s, ovect, options & ~PARSE_UCP);
+	}
+#endif
 
 	if (rc < 0)
 	{ /* no match or error */
@@ -633,7 +663,7 @@ parseaddress(HHash *stH, char *s, int *reterr)
 				*(state_probe + ovect[0]) = '\0';
 				(void)clean_trailing_punct(state_probe);
 
-				rc = match(us_ca_state_regex, state_probe, state_ovect, PARSE_CASELESS);
+				rc = match_us_ca_state_tail(state_probe, state_ovect);
 				pfree(state_probe);
 
 				if (rc > 0)
@@ -648,13 +678,14 @@ parseaddress(HHash *stH, char *s, int *reterr)
 
 	/* clean trailing punctuation */
 	(void)clean_trailing_punct(s);
-	explicit_country = extract_trailing_country(s, ret->cc) || explicit_country;
+	if (!explicit_country)
+		explicit_country = extract_trailing_country(s, ret->cc);
 	ret->explicit_country = explicit_country;
 	(void)clean_trailing_punct(s);
 
 	/* get state components */
 
-	rc = match(us_ca_state_regex, s, ovect, PARSE_CASELESS);
+	rc = match_us_ca_state_tail(s, ovect);
 	if (rc > 0)
 	{
 		state = (char *)palloc0((ovect[1] - ovect[0] + 1) * sizeof(char));
@@ -1003,12 +1034,45 @@ state_hash_cleanup_cb(void *arg)
 	}
 }
 
+#ifndef PAGC_STANDALONE
+bool
+address_encoding_needs_utf8(int encoding)
+{
+#if PG_VERSION_NUM < 190000
+	return encoding != PG_UTF8 && encoding != PG_SQL_ASCII && encoding != PG_MULE_INTERNAL;
+#else
+	return encoding != PG_UTF8 && encoding != PG_SQL_ASCII;
+#endif
+}
+
+static char *
+convert_field_from_utf8(char *field, int db_enc)
+{
+	char *converted;
+
+	if (!field || !address_encoding_needs_utf8(db_enc))
+		return field;
+	converted = (char *)pg_do_encoding_conversion((unsigned char *)field, (int)strlen(field), PG_UTF8, db_enc);
+	if (converted != field)
+		pfree(field);
+	return converted;
+}
+#endif
+
 ADDRESS *
 parse_address_cstring(char *s)
 {
 	StateHashCleanup *cleanup;
 	ADDRESS *parsed;
+	char *parse_buf = s;
 	int err;
+#ifndef PAGC_STANDALONE
+	int db_enc = GetDatabaseEncoding();
+	bool convert = s && address_encoding_needs_utf8(db_enc);
+
+	if (convert)
+		parse_buf = (char *)pg_do_encoding_conversion((unsigned char *)s, (int)strlen(s), db_enc, PG_UTF8);
+#endif
 
 	/* Free the state hash via a reset callback rather than PG_TRY so
 	 * MinGW builds running under MSVC PostgreSQL do not longjmp through
@@ -1030,10 +1094,30 @@ parse_address_cstring(char *s)
 			(errcode(ERRCODE_INTERNAL_ERROR), errmsg("could not load state lookup table (error %d)", err)));
 	}
 
-	parsed = parseaddress(&cleanup->state_hash, s, &err);
+	parsed = parseaddress(&cleanup->state_hash, parse_buf, &err);
 	state_hash_cleanup_cb(cleanup);
+	if (parse_buf != s)
+		pfree(parse_buf);
 	if (!parsed)
 		ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("could not parse address")));
+
+#ifndef PAGC_STANDALONE
+	if (convert)
+	{
+		char **fields[] = {&parsed->num,
+				   &parsed->street,
+				   &parsed->street2,
+				   &parsed->address1,
+				   &parsed->city,
+				   &parsed->st,
+				   &parsed->zip,
+				   &parsed->zipplus,
+				   &parsed->cc};
+
+		for (size_t i = 0; i < lengthof(fields); i++)
+			*fields[i] = convert_field_from_utf8(*fields[i], db_enc);
+	}
+#endif
 
 	return parsed;
 }

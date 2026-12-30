@@ -16,6 +16,24 @@ ALTER TABLE br_rules
     ALTER COLUMN rule SET NOT NULL,
     ALTER COLUMN is_custom SET NOT NULL;
 
+DO $seq_sync$
+DECLARE
+    seq_name text := pg_catalog.pg_get_serial_sequence('br_rules', 'id');
+    min_safe bigint;
+    seq_next bigint;
+BEGIN
+    IF seq_name IS NULL THEN RETURN; END IF;
+    LOCK TABLE br_rules IN EXCLUSIVE MODE;
+    SELECT GREATEST(COALESCE(max(id)::bigint + 1, 1), 1) INTO min_safe FROM br_rules;
+    IF min_safe > 2147483647 - 321 THEN
+        RAISE EXCEPTION 'cannot upgrade br_rules: custom id leaves insufficient serial capacity for 321 rows';
+    END IF;
+    EXECUTE pg_catalog.format('SELECT CASE WHEN is_called THEN last_value + 1 ELSE last_value END FROM %s', seq_name) INTO seq_next;
+    IF seq_next < min_safe OR seq_next > 2147483647 - 321 THEN
+        EXECUTE pg_catalog.format('ALTER SEQUENCE %s RESTART WITH %s', seq_name, min_safe);
+    END IF;
+END $seq_sync$;
+
 -- Default is_custom to false for shipped entries
 ALTER TABLE br_rules ALTER COLUMN is_custom SET DEFAULT false;
 
@@ -97,46 +115,58 @@ INSERT INTO br_rules (rule) VALUES ('2 1 13 1 0 -1 4 5 5 5 1 -1 1 16');
 INSERT INTO br_rules (rule) VALUES ('2 22 0 -1 4 5 1 -1 1 16');
 INSERT INTO br_rules (rule) VALUES ('2 1 22 0 -1 4 5 7 1 -1 1 16');
 INSERT INTO br_rules (rule) VALUES ('2 1 1 22 0 -1 4 5 5 7 1 -1 1 16');
-INSERT INTO br_rules (rule) VALUES ('2 1 19 0 -1 4 5 16 1 -1 1 16');
-INSERT INTO br_rules (rule) VALUES ('2 1 1 19 0 -1 4 5 5 16 1 -1 1 16');
-INSERT INTO br_rules (rule) VALUES ('2 1 1 1 19 0 -1 4 5 5 5 16 1 -1 1 16');
-INSERT INTO br_rules (rule) VALUES ('2 1 1 1 1 19 0 -1 4 5 5 5 5 16 1 -1 1 16');
+INSERT INTO br_rules (rule) VALUES ('2 1 3 0 -1 4 5 16 1 -1 1 16');
+INSERT INTO br_rules (rule) VALUES ('2 1 1 3 0 -1 4 5 5 16 1 -1 1 16');
+INSERT INTO br_rules (rule) VALUES ('2 1 1 1 3 0 -1 4 5 5 5 16 1 -1 1 16');
+INSERT INTO br_rules (rule) VALUES ('2 1 1 1 1 3 0 -1 4 5 5 5 5 16 1 -1 1 16');
+INSERT INTO br_rules (rule) VALUES ('2 1 3 23 -1 4 5 16 1 -1 1 16');
+INSERT INTO br_rules (rule) VALUES ('2 1 3 0 18 -1 4 5 16 1 1 -1 1 17');
+INSERT INTO br_rules (rule) VALUES ('2 1 19 0 -1 4 5 16 17 -1 1 16');
+INSERT INTO br_rules (rule) VALUES ('2 1 19 1 -1 4 5 16 17 -1 1 16');
+INSERT INTO br_rules (rule) VALUES ('2 1 19 18 -1 4 5 16 17 -1 1 16');
+INSERT INTO br_rules (rule) VALUES ('2 1 19 23 -1 4 5 16 17 -1 1 16');
+INSERT INTO br_rules (rule) VALUES ('2 1 19 0 18 -1 4 5 16 17 17 -1 1 17');
+INSERT INTO br_rules (rule) VALUES ('2 18 0 19 0 -1 4 5 1 16 17 -1 1 17');
+INSERT INTO br_rules (rule) VALUES ('2 0 0 -1 4 5 1 -1 1 17');
+INSERT INTO br_rules (rule) VALUES ('2 0 3 0 -1 4 5 16 1 -1 1 16');
+INSERT INTO br_rules (rule) VALUES ('2 0 1 0 -1 4 5 5 1 -1 1 16');
+INSERT INTO br_rules (rule) VALUES ('2 0 19 0 -1 16 17 16 17 -1 1 15');
 INSERT INTO br_rules (rule) VALUES ('2 1 23 -1 4 5 1 -1 1 16');
-INSERT INTO br_rules (rule) VALUES ('2 1 0 18 -1 4 5 1 1 -1 1 16');
+INSERT INTO br_rules (rule) VALUES ('2 1 0 18 -1 4 5 1 1 -1 1 17');
 INSERT INTO br_rules (rule) VALUES ('2 1 1 23 -1 4 5 5 1 -1 1 16');
-INSERT INTO br_rules (rule) VALUES ('2 1 1 0 18 -1 4 5 5 1 1 -1 1 16');
+INSERT INTO br_rules (rule) VALUES ('2 1 1 0 18 -1 4 5 5 1 1 -1 1 17');
 INSERT INTO br_rules (rule) VALUES ('2 1 1 1 23 -1 4 5 5 5 1 -1 1 16');
-INSERT INTO br_rules (rule) VALUES ('2 1 1 1 0 18 -1 4 5 5 5 1 1 -1 1 16');
+INSERT INTO br_rules (rule) VALUES ('2 1 1 1 0 18 -1 4 5 5 5 1 1 -1 1 17');
 INSERT INTO br_rules (rule) VALUES ('2 1 1 1 1 23 -1 4 5 5 5 5 1 -1 1 16');
-INSERT INTO br_rules (rule) VALUES ('2 1 1 1 1 0 18 -1 4 5 5 5 5 1 1 -1 1 16');
+INSERT INTO br_rules (rule) VALUES ('2 1 1 1 1 0 18 -1 4 5 5 5 5 1 1 -1 1 17');
 INSERT INTO br_rules (rule) VALUES ('2 1 1 1 1 1 23 -1 4 5 5 5 5 5 1 -1 1 16');
-INSERT INTO br_rules (rule) VALUES ('2 1 1 1 1 1 0 18 -1 4 5 5 5 5 5 1 1 -1 1 16');
+INSERT INTO br_rules (rule) VALUES ('2 1 1 1 1 1 0 18 -1 4 5 5 5 5 5 1 1 -1 1 17');
 INSERT INTO br_rules (rule) VALUES ('2 7 1 23 -1 4 5 5 1 -1 1 16');
-INSERT INTO br_rules (rule) VALUES ('2 7 1 0 18 -1 4 5 5 1 1 -1 1 16');
+INSERT INTO br_rules (rule) VALUES ('2 7 1 0 18 -1 4 5 5 1 1 -1 1 17');
 INSERT INTO br_rules (rule) VALUES ('2 7 1 1 23 -1 4 5 5 5 1 -1 1 16');
-INSERT INTO br_rules (rule) VALUES ('2 7 1 1 0 18 -1 4 5 5 5 1 1 -1 1 16');
+INSERT INTO br_rules (rule) VALUES ('2 7 1 1 0 18 -1 4 5 5 5 1 1 -1 1 17');
 INSERT INTO br_rules (rule) VALUES ('2 7 1 1 1 23 -1 4 5 5 5 5 1 -1 1 16');
-INSERT INTO br_rules (rule) VALUES ('2 7 1 1 1 0 18 -1 4 5 5 5 5 1 1 -1 1 16');
+INSERT INTO br_rules (rule) VALUES ('2 7 1 1 1 0 18 -1 4 5 5 5 5 1 1 -1 1 17');
 INSERT INTO br_rules (rule) VALUES ('2 1 7 1 23 -1 4 5 5 5 1 -1 1 16');
-INSERT INTO br_rules (rule) VALUES ('2 1 7 1 0 18 -1 4 5 5 5 1 1 -1 1 16');
+INSERT INTO br_rules (rule) VALUES ('2 1 7 1 0 18 -1 4 5 5 5 1 1 -1 1 17');
 INSERT INTO br_rules (rule) VALUES ('2 1 7 1 1 23 -1 4 5 5 5 5 1 -1 1 16');
-INSERT INTO br_rules (rule) VALUES ('2 1 7 1 1 0 18 -1 4 5 5 5 5 1 1 -1 1 16');
+INSERT INTO br_rules (rule) VALUES ('2 1 7 1 1 0 18 -1 4 5 5 5 5 1 1 -1 1 17');
 INSERT INTO br_rules (rule) VALUES ('2 1 1 7 1 23 -1 4 5 5 5 5 1 -1 1 16');
-INSERT INTO br_rules (rule) VALUES ('2 1 1 7 1 0 18 -1 4 5 5 5 5 1 1 -1 1 16');
+INSERT INTO br_rules (rule) VALUES ('2 1 1 7 1 0 18 -1 4 5 5 5 5 1 1 -1 1 17');
 INSERT INTO br_rules (rule) VALUES ('2 1 1 7 1 1 23 -1 4 5 5 5 5 5 1 -1 1 16');
-INSERT INTO br_rules (rule) VALUES ('2 1 1 7 1 1 0 18 -1 4 5 5 5 5 5 1 1 -1 1 16');
+INSERT INTO br_rules (rule) VALUES ('2 1 1 7 1 1 0 18 -1 4 5 5 5 5 5 1 1 -1 1 17');
 INSERT INTO br_rules (rule) VALUES ('2 1 22 23 -1 4 5 7 1 -1 1 16');
-INSERT INTO br_rules (rule) VALUES ('2 1 22 0 18 -1 4 5 7 1 1 -1 1 16');
+INSERT INTO br_rules (rule) VALUES ('2 1 22 0 18 -1 4 5 7 1 1 -1 1 17');
 INSERT INTO br_rules (rule) VALUES ('2 1 1 22 23 -1 4 5 5 7 1 -1 1 16');
-INSERT INTO br_rules (rule) VALUES ('2 1 1 22 0 18 -1 4 5 5 7 1 1 -1 1 16');
+INSERT INTO br_rules (rule) VALUES ('2 1 1 22 0 18 -1 4 5 5 7 1 1 -1 1 17');
 INSERT INTO br_rules (rule) VALUES ('1 23 -1 5 1 -1 1 12');
-INSERT INTO br_rules (rule) VALUES ('1 0 18 -1 5 1 1 -1 1 12');
+INSERT INTO br_rules (rule) VALUES ('1 0 18 -1 5 1 1 -1 1 13');
 INSERT INTO br_rules (rule) VALUES ('1 1 23 -1 5 5 1 -1 1 12');
-INSERT INTO br_rules (rule) VALUES ('1 1 0 18 -1 5 5 1 1 -1 1 12');
+INSERT INTO br_rules (rule) VALUES ('1 1 0 18 -1 5 5 1 1 -1 1 13');
 INSERT INTO br_rules (rule) VALUES ('1 1 1 23 -1 5 5 5 1 -1 1 12');
-INSERT INTO br_rules (rule) VALUES ('1 1 1 0 18 -1 5 5 5 1 1 -1 1 12');
+INSERT INTO br_rules (rule) VALUES ('1 1 1 0 18 -1 5 5 5 1 1 -1 1 13');
 INSERT INTO br_rules (rule) VALUES ('1 7 1 23 -1 5 5 5 1 -1 1 12');
-INSERT INTO br_rules (rule) VALUES ('1 7 1 0 18 -1 5 5 5 1 1 -1 1 12');
+INSERT INTO br_rules (rule) VALUES ('1 7 1 0 18 -1 5 5 5 1 1 -1 1 13');
 INSERT INTO br_rules (rule) VALUES ('2 1 0 19 0 -1 4 5 1 16 17 -1 1 16');
 INSERT INTO br_rules (rule) VALUES ('2 1 1 0 19 0 -1 4 5 5 1 16 17 -1 1 16');
 INSERT INTO br_rules (rule) VALUES ('2 1 1 1 0 19 0 -1 4 5 5 5 1 16 17 -1 1 16');
@@ -262,6 +292,7 @@ INSERT INTO br_rules (rule) VALUES ('6 6 0 20 0 -1 4 5 5 8 1 -1 1 17');
 INSERT INTO br_rules (rule) VALUES ('6 1 9 0 20 0 -1 4 5 5 5 8 1 -1 1 16');
 INSERT INTO br_rules (rule) VALUES ('6 6 0 -1 4 5 5 -1 1 17');
 INSERT INTO br_rules (rule) VALUES ('6 1 9 0 -1 4 5 5 5 -1 1 12');
+INSERT INTO br_rules (rule) VALUES ('6 0 -1 5 5 -1 1 17');
 INSERT INTO br_rules (rule) VALUES ('6 1 0 -1 4 5 1 -1 1 16');
 INSERT INTO br_rules (rule) VALUES ('2 0 19 18 -1 4 5 16 17 -1 1 16');
 INSERT INTO br_rules (rule) VALUES ('2 0 19 1 -1 4 5 16 17 -1 1 16');
@@ -277,6 +308,8 @@ INSERT INTO br_rules (rule) VALUES ('10 11 -1 10 11 -1 0 17');
 INSERT INTO br_rules (rule) VALUES ('10 11 0 -1 10 11 13 -1 0 17');
 INSERT INTO br_rules (rule) VALUES ('10 11 0 0 -1 10 11 13 13 -1 0 17');
 INSERT INTO br_rules (rule) VALUES ('10 11 12 -1 10 11 12 -1 0 17');
+INSERT INTO br_rules (rule) VALUES ('10 11 12 0 -1 10 11 12 13 -1 0 17');
+INSERT INTO br_rules (rule) VALUES ('10 11 12 0 0 -1 10 11 12 13 13 -1 0 17');
 INSERT INTO br_rules (rule) VALUES ('10 11 0 12 -1 10 11 13 12 -1 0 17');
 INSERT INTO br_rules (rule) VALUES ('10 11 0 0 12 -1 10 11 13 13 12 -1 0 17');
 INSERT INTO br_rules (rule) VALUES ('10 0 -1 10 13 -1 0 16');
@@ -320,6 +353,11 @@ INSERT INTO br_rules (rule) VALUES ('11 0 0 12 -1 11 13 13 12 -1 0 16');
 INSERT INTO br_rules (rule) VALUES ('11 12 -1 11 12 -1 0 12');
 INSERT INTO br_rules (rule) VALUES ('0 -1 13 -1 0 14');
 INSERT INTO br_rules (rule) VALUES ('0 0 -1 13 13 -1 0 14');
+INSERT INTO br_rules (rule) VALUES ('19 0 -1 16 17 -1 4 16');
+INSERT INTO br_rules (rule) VALUES ('19 1 -1 16 17 -1 4 16');
+INSERT INTO br_rules (rule) VALUES ('19 18 -1 16 17 -1 4 16');
+INSERT INTO br_rules (rule) VALUES ('19 23 -1 16 17 -1 4 16');
+INSERT INTO br_rules (rule) VALUES ('19 0 18 -1 16 17 17 -1 4 17');
 
 -- Reset default back to custom so new user entries won't be purged on upgrade
 ALTER TABLE br_rules ALTER COLUMN is_custom SET DEFAULT true;

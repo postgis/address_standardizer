@@ -75,11 +75,18 @@ psql -d address_db -c "CREATE EXTENSION address_standardizer"
 
 > **Volatility change (`IMMUTABLE` -> `STABLE`):** `standardize_address()` and
 > `debug_standardize_address()` are now `STABLE` because they read lexicon,
-> gazetteer, and rules tables via SPI. Before upgrading (and before restoring
-> dumps into `4.0.0+`), drop or redesign any expression indexes, stored
-> generated columns, or partition keys that call either function; otherwise a
-> later dump/restore will fail because PostgreSQL permits only `IMMUTABLE`
-> functions in those objects.
+> gazetteer, and rules tables via SPI. Upgrades inspect `pg_depend` (including
+> SQL-body wrapper functions and custom operators) and refuse to proceed while
+> expression indexes, stored generated columns, or partition keys depend on
+> either function; otherwise a later dump/restore into `4.0.0+` will fail
+> because PostgreSQL permits only `IMMUTABLE` functions in those objects.
+> Opaque string-body SQL wrappers are not tracked in `pg_depend` and require
+> manual review before upgrading. During pre-4.0 upgrades, preflight also
+> rejects tables partitioned on `parse_address()` or
+> `strip_explicit_country()` because updated parsing rules can change
+> partition routing; repartition those tables and rebuild any indexes or
+> generated columns built on either function if they store affected Unicode
+> separator, `NB`, or `ON, CA` inputs.
 
 Databases that already have `address_standardizer` or
 `address_standardizer_data_us` installed from PostGIS (versions `2.2.0` through
@@ -115,7 +122,7 @@ conflicts with shipped rows before import).
 The extension supports datasets for different countries:
 
 * `address_standardizer_data_us`: United States address dataset (USPS based lexicon and gazetteer).
-* `address_standardizer_data_br`: Brazilian address dataset (IBGE / OpenStreetMap based lexicon, municipality and state gazetteer, and Brazilian address grammar rules).
+* `address_standardizer_data_br`: Brazilian address dataset (IBGE / OpenStreetMap based lexicon, municipality and state gazetteer, and Brazilian address grammar rules). Use the 5-argument `(micro, macro)` form of `standardize_address()` / `debug_standardize_address()` with this dataset so Brazilian macros are parsed by the BR gazetteer instead of the US/CA parser.
 
 ### Open Data Provenance for Brazil Dataset (`address_standardizer_data_br`)
 

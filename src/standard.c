@@ -463,6 +463,27 @@ std_use_gaz(STANDARDIZER *std, LEXICON *gaz)
 	return 0;
 }
 
+bool
+std_gazetteer_has_nation(const STANDARDIZER *std, const char *nation)
+{
+	ENTRY *entry;
+	DEF *def;
+
+	if (!std || !std->pagc_p || !std->pagc_p->gaz_lexicon || !nation)
+		return false;
+
+	entry = find_entry(std->pagc_p->gaz_lexicon, nation);
+	if (!entry)
+		return false;
+
+	for (def = entry->DefList; def != NULL; def = def->Next)
+	{
+		if (def->Type == NATION)
+			return true;
+	}
+	return false;
+}
+
 int
 std_use_rules(STANDARDIZER *std, RULES *rules)
 {

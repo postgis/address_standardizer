@@ -77,5 +77,65 @@ SELECT '#br47' AS ticket, house_num, pretype, name, sufdir FROM standardize_addr
     'br_lex', 'br_gaz', 'br_rules', 'Rua Augusta N. 100', 'Sao Paulo, SP');
 SELECT '#br48' AS ticket, city, state FROM standardize_address(
     'br_lex', 'br_gaz', 'br_rules', 'Rua Augusta 100', 'Dias d’Ávila, BA');
+SELECT '#br49' AS ticket, house_num, pretype, name, unit FROM standardize_address(
+    'br_lex', 'br_gaz', 'br_rules', 'Rua Augusta Apto 101', 'Sao Paulo, SP');
+SELECT '#br50' AS ticket, house_num, pretype, name, unit FROM standardize_address(
+    'br_lex', 'br_gaz', 'br_rules', 'Rua Augusta Bloco 2', 'Sao Paulo, SP');
+SELECT '#br51' AS ticket, house_num, pretype, name, ruralroute FROM standardize_address(
+    'br_lex', 'br_gaz', 'br_rules', 'BR-101', 'Sao Paulo, SP');
+SELECT '#br52' AS ticket, house_num, pretype, name, ruralroute FROM standardize_address(
+    'br_lex', 'br_gaz', 'br_rules', 'GO-020', 'Goiania, GO');
+SELECT '#br53' AS ticket, house_num, pretype, name FROM standardize_address(
+    'br_lex', 'br_gaz', 'br_rules', 'Rua 1, 100', 'Sao Paulo, SP');
+SELECT '#br54' AS ticket, house_num, pretype, name FROM standardize_address(
+    'br_lex', 'br_gaz', 'br_rules', 'Rua 7 de Setembro, 100', 'Sao Paulo, SP');
+SELECT '#br55' AS ticket, house_num, pretype, name FROM standardize_address(
+    'br_lex', 'br_gaz', 'br_rules', 'Rua 15 de Novembro, 100', 'Sao Paulo, SP');
+SELECT '#br56' AS ticket, house_num, pretype, name, unit FROM standardize_address(
+    'br_lex', 'br_gaz', 'br_rules', 'Rua A 100 Apto 101', 'Sao Paulo, SP');
+SELECT '#br57' AS ticket, house_num, pretype, name, sufdir, unit FROM standardize_address(
+    'br_lex', 'br_gaz', 'br_rules', 'Rua Augusta Nº 100A', 'Sao Paulo, SP');
+SELECT '#br58' AS ticket, house_num, pretype, name, sufdir FROM standardize_address(
+    'br_lex', 'br_gaz', 'br_rules', 'Rua Augusta 100D', 'Sao Paulo, SP');
+SELECT '#br59' AS ticket, house_num, pretype, name, unit FROM standardize_address(
+    'br_lex', 'br_gaz', 'br_rules', 'Q. 10 Lote 5', 'Goiania, GO');
+SELECT '#br60' AS ticket, house_num, pretype, name, unit FROM standardize_address(
+    'br_lex', 'br_gaz', 'br_rules', 'SQS 308 Bloco D Apto 101', 'Brasilia, DF');
+SELECT '#br61' AS ticket, house_num, pretype, name, ruralroute FROM standardize_address(
+    'br_lex', 'br_gaz', 'br_rules', 'Rodovia 101 Km 150', 'Sao Paulo, SP');
+SELECT '#br62' AS ticket, house_num, pretype, name FROM standardize_address(
+    'br_lex', 'br_gaz', 'br_rules', 'Rua SP 100', 'Sao Paulo, SP');
+SELECT '#br63' AS ticket, house_num, pretype, name, sufdir FROM standardize_address(
+    'br_lex', 'br_gaz', 'br_rules', 'Rua Augusta 100E', 'Sao Paulo, SP');
+SELECT '#br64' AS ticket, house_num, pretype, name, unit FROM standardize_address(
+    'br_lex', 'br_gaz', 'br_rules', 'Rua Augusta 100 Apto 101D', 'Sao Paulo, SP');
+SELECT '#br65' AS ticket, city, state, postcode, country FROM standardize_address(
+    'br_lex', 'br_gaz', 'br_rules', 'Rua Augusta, 100', 'São Paulo, SP 01310-100');
+SELECT '#br66' AS ticket, city, state, postcode, country FROM standardize_address(
+    'br_lex', 'br_gaz', 'br_rules', 'Rua Augusta, 100', 'Recife, PE 51020-000');
+SELECT '#br67' AS ticket, city, state, postcode, country FROM standardize_address(
+    'br_lex', 'br_gaz', 'br_rules', 'Rua Augusta, 100', 'Colorado, RS 99460-000');
+SELECT '#br68' AS ticket, city, state, postcode, country FROM standardize_address(
+    'br_lex', 'br_gaz', 'br_rules', 'Rua Augusta, 100', 'Campinas/SP 13010-001');
+SELECT '#br69' AS ticket, city, state, postcode, country FROM standardize_address(
+    'br_lex', 'br_gaz', 'br_rules', 'Rua Augusta, 100', 'São Paulo, SP, 01310-100, Brazil');
+SELECT '#br70' AS ticket,
+       (debug_standardize_address('br_lex', 'br_gaz', 'br_rules', 'Rua Augusta, 100', 'Recife, PE 51020-000')::json->'stdaddr'->>'city') AS city,
+       (debug_standardize_address('br_lex', 'br_gaz', 'br_rules', 'Rua Augusta, 100', 'Recife, PE 51020-000')::json->'stdaddr'->>'state') AS state,
+       (debug_standardize_address('br_lex', 'br_gaz', 'br_rules', 'Rua Augusta, 100', 'Recife, PE 51020-000')::json->'stdaddr'->>'postcode') AS postcode;
+SELECT '#br71' AS ticket, house_num, pretype, name, sufdir FROM standardize_address(
+    'br_lex', 'br_gaz', 'br_rules', 'Rua Augusta L 100', 'Sao Paulo, SP');
+SELECT '#br72' AS ticket, house_num, pretype, name, sufdir FROM standardize_address(
+    'br_lex', 'br_gaz', 'br_rules', 'Rua Augusta S 100', 'Sao Paulo, SP');
+SELECT '#br73' AS ticket, house_num, pretype, name, sufdir FROM standardize_address(
+    'br_lex', 'br_gaz', 'br_rules', 'Rua Augusta 100L', 'Sao Paulo, SP');
+SELECT '#br74' AS ticket, house_num, pretype, name FROM standardize_address(
+    'br_lex', 'br_gaz', 'br_rules', 'R. Augusta 100', 'Sao Paulo, SP');
+SELECT '#br75' AS ticket, house_num, pretype, name, sufdir FROM standardize_address(
+    'br_lex', 'br_gaz', 'br_rules', 'Rua Augusta O 100', 'Sao Paulo, SP');
+SELECT '#br76' AS ticket, house_num, pretype, name FROM standardize_address(
+    'br_lex', 'br_gaz', 'br_rules', 'Rua 1 Numero 100', 'Sao Paulo, SP');
+SELECT '#br77' AS ticket, city, state, postcode, country FROM standardize_address(
+    'br_lex', 'br_gaz', 'br_rules', 'Rua Augusta, 100', 'Recife, PE 51020-000, BRA');
 \pset format aligned
 -- End Brazilian address standardizer regression tests

@@ -10,6 +10,24 @@ ALTER TABLE us_rules
     ALTER COLUMN rule SET NOT NULL,
     ALTER COLUMN is_custom SET NOT NULL;
 
+DO $seq_sync$
+DECLARE
+    seq_name text := pg_catalog.pg_get_serial_sequence('us_rules', 'id');
+    min_safe bigint;
+    seq_next bigint;
+BEGIN
+    IF seq_name IS NULL THEN RETURN; END IF;
+    LOCK TABLE us_rules IN EXCLUSIVE MODE;
+    SELECT GREATEST(COALESCE(max(id)::bigint + 1, 1), 1) INTO min_safe FROM us_rules;
+    IF min_safe > 2147483647 - 4356 THEN
+        RAISE EXCEPTION 'cannot upgrade us_rules: custom id leaves insufficient serial capacity for 4356 rows';
+    END IF;
+    EXECUTE pg_catalog.format('SELECT CASE WHEN is_called THEN last_value + 1 ELSE last_value END FROM %s', seq_name) INTO seq_next;
+    IF seq_next < min_safe OR seq_next > 2147483647 - 4356 THEN
+        EXECUTE pg_catalog.format('ALTER SEQUENCE %s RESTART WITH %s', seq_name, min_safe);
+    END IF;
+END $seq_sync$;
+
 -- needed so entries we add will default to not custom
 ALTER TABLE us_rules ALTER COLUMN is_custom SET DEFAULT false;
 
@@ -4367,6 +4385,7 @@ INSERT INTO us_rules (rule) VALUES ('0 3 6 -1 4 3 5 -1 1 9');
 INSERT INTO us_rules (rule) VALUES ('0 3 1 2 -1 1 3 5 6 -1 1 17');
 INSERT INTO us_rules (rule) VALUES ('0 3 1 2 22 -1 1 3 5 6 7 -1 1 17');
 INSERT INTO us_rules (rule) VALUES ('0 1 6 -1 1 5 5 -1 1 9');
+INSERT INTO us_rules (rule) VALUES ('0 1 2 16 18 -1 1 5 6 16 17 -1 1 17');
 INSERT INTO us_rules (rule) VALUES ('-1');
 
 -- needed so entries added by users will default to custom

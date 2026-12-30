@@ -43,7 +43,7 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 #endif
 
 /* local prototypes */
-static unsigned calc_hash(char *);
+static unsigned calc_hash(const char *);
 static ENTRY **create_hash_table(ERR_PARAM *);
 static int add_dict_entry(ERR_PARAM *, ENTRY **, char *, int, SYMB, char *);
 
@@ -53,7 +53,7 @@ static int read_lexicon(ERR_PARAM *, ENTRY **, FILE *);
 #endif
 
 static int append_new_def(ERR_PARAM *, ENTRY *, SYMB, char *, int);
-static unsigned elf_hash(char *);
+static unsigned elf_hash(const char *);
 
 #ifdef BUILD_API
 
@@ -240,7 +240,7 @@ destroy_def_list(DEF *def)
 
 /* Look up lookup_str in hash_table, returning the entry or NULL. */
 ENTRY *
-find_entry(ENTRY **hash_table, char *lookup_str)
+find_entry(ENTRY **hash_table, const char *lookup_str)
 {
 	ENTRY *entry;
 	unsigned hash_index;
@@ -258,7 +258,7 @@ find_entry(ENTRY **hash_table, char *lookup_str)
 
 #define US sizeof(unsigned)
 static unsigned
-elf_hash(char *key_str)
+elf_hash(const char *key_str)
 {
 	unsigned h;
 	unsigned g;
@@ -278,7 +278,7 @@ elf_hash(char *key_str)
 }
 
 static unsigned
-calc_hash(char *key_str)
+calc_hash(const char *key_str)
 {
 	unsigned h;
 

@@ -71,6 +71,9 @@ ADDRESS *parseaddress(HHash *stH, char *s, int *err);
 ADDRESS *parse_address_cstring(char *s);
 int load_state_hash(HHash *stH);
 void free_state_hash(HHash *stH);
+#ifndef PAGC_STANDALONE
+bool address_encoding_needs_utf8(int encoding);
+#endif
 
 /*
  *  ERRORS

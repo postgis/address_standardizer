@@ -51,12 +51,14 @@ void lex_free(LEXICON *lex);
 
 RULES *rules_init(ERR_PARAM *err_p);
 int rules_add_rule(RULES *rules, int num, const int *rule);
+void rules_set_last_rule_id(RULES *rules, int64 id);
 int rules_ready(RULES *rules);
 void rules_free(RULES *rules);
 
 STANDARDIZER *std_init(void);
 int std_use_lex(STANDARDIZER *std, LEXICON *lex);
 int std_use_gaz(STANDARDIZER *std, LEXICON *gaz);
+bool std_gazetteer_has_nation(const STANDARDIZER *std, const char *nation);
 int std_use_rules(STANDARDIZER *std, RULES *rules);
 int std_ready_standardizer(STANDARDIZER *std);
 void std_free(STANDARDIZER *std);

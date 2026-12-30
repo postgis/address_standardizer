@@ -90,7 +90,7 @@ data/$(DATA_EXTENSION_BR)_core.sql: sql/23_br_lex.sql sql/24_br_gaz.sql sql/25_b
 data/$(EXTENSION)--$(AS_VERSION).sql: data/$(EXTENSION)_core.sql | data
 	cat $^ > $@
 
-data/$(EXTENSION)--ANY--$(AS_VERSION).sql: sql/12_functions.sql | data
+data/$(EXTENSION)--ANY--$(AS_VERSION).sql: sql/11_upgrade_preflight.sql sql/12_functions.sql | data
 	cat $^ > $@
 
 data/%--ANY.sql: upgradeable_versions.mk | data
@@ -131,12 +131,18 @@ RULES_API_TEST_LIBS = -lintl
 endif
 endif
 
+ifeq ($(PORTNAME),darwin)
+RULES_API_TEST_LDFLAGS = -Wl,-dead_strip
+else
+RULES_API_TEST_LDFLAGS = -Wl,--gc-sections
+endif
+
 test/rules_api_test: test/rules_api_test.c src/gamma.c src/err_param.c \
 		src/pagc_tools.c src/tokenize.c src/lexicon.c src/hash.c src/export.c \
 		src/analyze.c src/pagc_api.h src/pagc_std_api.h src/gamma.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(PG_CPPFLAGS) -DPAGC_STANDALONE \
 		-ffunction-sections -Isrc -I$(shell $(PG_CONFIG) --includedir-server) \
-		-o $@ $(filter %.c,$^) -Wl,--gc-sections \
+		-o $@ $(filter %.c,$^) $(RULES_API_TEST_LDFLAGS) \
 		-L$(shell $(PG_CONFIG) --pkglibdir) -lpgcommon -lpgport $(RULES_API_TEST_LIBS)
 
 installcheck: test-rules-api

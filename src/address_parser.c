@@ -5,6 +5,7 @@
 #include "fmgr.h"
 #include "funcapi.h"
 #include "catalog/pg_type.h"
+#include "mb/pg_wchar.h"
 #include "utils/builtins.h"
 
 #include "parseaddress-api.h"
@@ -74,12 +75,24 @@ strip_explicit_country(PG_FUNCTION_ARGS)
 	char *input;
 	char *working;
 	char country_code[3] = {0};
+	int db_enc = GetDatabaseEncoding();
+	bool convert = address_encoding_needs_utf8(db_enc);
 
 	input = text_to_cstring(PG_GETARG_TEXT_P(0));
-	working = pstrdup(input);
+	working = convert
+		      ? (char *)pg_do_encoding_conversion((unsigned char *)input, (int)strlen(input), db_enc, PG_UTF8)
+		      : input;
+	if (working == input)
+		working = pstrdup(input);
 
 	if (strip_explicit_country_token(working, country_code))
-		PG_RETURN_TEXT_P(cstring_to_text(working));
+	{
+		char *out = convert ? (char *)pg_do_encoding_conversion(
+					  (unsigned char *)working, (int)strlen(working), PG_UTF8, db_enc)
+				    : working;
+
+		PG_RETURN_TEXT_P(cstring_to_text(out));
+	}
 
 	PG_RETURN_TEXT_P(cstring_to_text(input));
 }

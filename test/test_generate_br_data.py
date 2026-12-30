@@ -186,14 +186,14 @@ class TestGenerateBrData(unittest.TestCase):
             self.assertIn("'SÃO PAULO', 'SAO PAULO', 1", content)
 
     def test_house_number_headers_are_consumed_without_output_text(self):
-        """House-number headers match BUILDH rules without becoming address fields."""
+        """House-number headers match QUALIF rules without becoming address fields."""
         with tempfile.NamedTemporaryFile(suffix=".sql") as tf:
             generate_br_data.generate_br_lex_sql(tf.name)
             with open(tf.name, "r", encoding="utf-8") as f:
                 content = f.read()
 
-        self.assertIn("'NUMERO', '', 19", content)
-        self.assertIn("'NÚMERO', '', 19", content)
+        self.assertIn("'NUMERO', '', 3", content)
+        self.assertIn("'NÚMERO', '', 3", content)
 
     def test_rules_cover_reviewed_brazilian_address_forms(self):
         """The generated rules cover direction names, long highways, and number headers."""
@@ -205,7 +205,7 @@ class TestGenerateBrData(unittest.TestCase):
         self.assertIn("2 22 0 -1 4 5 1 -1 1 16", content)
         self.assertIn("6 1 1 1 20 0 -1 4 5 5 5 8 1 -1 1 16", content)
         self.assertIn("2 7 1 20 0 -1 4 5 5 8 1 -1 1 16", content)
-        self.assertIn("2 1 19 0 -1 4 5 16 1 -1 1 16", content)
+        self.assertIn("2 1 3 0 -1 4 5 16 1 -1 1 16", content)
         self.assertIn("2 1 0 -1 4 5 1 -1 1 16", content)
         self.assertIn("2 18 0 -1 4 5 1 -1 1 16", content)
         self.assertIn("2 21 7 1 0 -1 4 5 5 5 1 -1 1 16", content)
@@ -220,6 +220,10 @@ class TestGenerateBrData(unittest.TestCase):
         self.assertIn("2 1 0 19 23 19 0 18 -1 4 5 1 16 17 16 17 17 -1 1 17", content)
         self.assertIn("6 6 0 -1 4 5 5 -1 1 17", content)
         self.assertIn("6 1 0 -1 4 5 1 -1 1 16", content)
+        self.assertIn("6 0 -1 5 5 -1 1 17", content)
+        self.assertIn("2 0 0 -1 4 5 1 -1 1 17", content)
+        rule_count = len(re.findall(r"INSERT INTO br_rules", content))
+        self.assertLessEqual(rule_count, 400, f"BR rule set ballooned to {rule_count} rules")
 
     def test_standalone_unit_words_use_a_distinct_token(self):
         """Identifier-free complements must not make all unit headers standalone."""
@@ -235,7 +239,7 @@ class TestGenerateBrData(unittest.TestCase):
         self.assertIn("'CASA', 'CASA', 19", content)
         self.assertIn("'BR', 'BR', 1", content)
         self.assertIn("'BR', 'BR', 6", content)
-        self.assertIn("'N', '', 19", content)
+        self.assertIn("'N', '', 3", content)
 
     def test_numeric_street_prefixes_are_context_specific_phrases(self):
         """Reviewed date-name prefixes become words without changing bare numbers."""

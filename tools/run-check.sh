@@ -141,8 +141,7 @@ EOF
 # Simulate upgrading a database created from standalone v3.7.0 (version '3.7').
 {
     cat "$repo_root/sql/01_types.sql"
-    sed -e '/CREATE OR REPLACE FUNCTION strip_explicit_country/,$d' \
-        -e "s|MODULE_PATHNAME|$pkglibdir/address_standardizer|g" \
+    sed -e "s|MODULE_PATHNAME|$pkglibdir/address_standardizer|g" \
         -e 's|STABLE|IMMUTABLE|g' \
         "$repo_root/sql/12_functions.sql"
 } > "$extdir/address_standardizer--3.7.sql"
@@ -155,8 +154,90 @@ psql --no-psqlrc --quiet --dbname=upgrade_from_37 --set=ON_ERROR_STOP=1 <<EOF
 CREATE EXTENSION address_standardizer VERSION '3.7';
 CREATE EXTENSION address_standardizer_data_us VERSION '3.7';
 INSERT INTO us_lex (seq, word, stdword, token) VALUES (1, 'ZZLEGACY37', 'ZZLEGACY37', 1);
+INSERT INTO us_lex (id, seq, word, stdword, token)
+    SELECT max(id) + 5, 1, 'ZZHIGHID37', 'ZZHIGHID37', 1 FROM us_lex;
+SELECT pg_catalog.setval(
+    pg_catalog.pg_get_serial_sequence('us_lex', 'id'),
+    (SELECT max(id) FROM us_lex WHERE is_custom = false),
+    true
+);
+-- Verify failed upgrade in a later table rolls back the earlier transactional ALTER SEQUENCE RESTART.
+ALTER TABLE us_gaz ALTER COLUMN seq DROP NOT NULL;
+INSERT INTO us_gaz (id, seq, word, stdword, token, is_custom) VALUES (-1, NULL, 'ZZBADNULL', 'ZZBADNULL', 1, true);
+DO \$\$
+DECLARE
+    before_last bigint;
+    before_called boolean;
+    after_last bigint;
+    after_called boolean;
+BEGIN
+    SELECT last_value, is_called INTO before_last, before_called FROM us_lex_id_seq;
+    BEGIN
+        ALTER EXTENSION address_standardizer_data_us UPDATE;
+        RAISE EXCEPTION 'expected upgrade failure on us_gaz NULL seq';
+    EXCEPTION WHEN not_null_violation THEN
+        NULL;
+    END;
+    SELECT last_value, is_called INTO after_last, after_called FROM us_lex_id_seq;
+    IF after_last <> before_last OR after_called <> before_called THEN
+        RAISE EXCEPTION 'us_lex_id_seq changed after rollback: (%, %) -> (%, %)',
+            before_last, before_called, after_last, after_called;
+    END IF;
+END
+\$\$;
+DELETE FROM us_gaz WHERE word = 'ZZBADNULL';
+ALTER TABLE us_gaz ALTER COLUMN seq SET NOT NULL;
+-- Verify INT4_MAX custom id fails explicitly without touching the sequence.
+INSERT INTO us_lex (id, seq, word, stdword, token) VALUES (2147483647, 1, 'ZZMAXID37', 'ZZMAXID37', 1);
+DO \$\$
+BEGIN
+    BEGIN
+        ALTER EXTENSION address_standardizer_data_us UPDATE;
+        RAISE EXCEPTION 'expected upgrade failure when INT4_MAX is occupied';
+    EXCEPTION WHEN OTHERS THEN
+        IF SQLERRM NOT LIKE '%insufficient serial capacity%' THEN
+            RAISE;
+        END IF;
+    END;
+END
+\$\$;
+DELETE FROM us_lex WHERE word = 'ZZMAXID37';
+-- Verify STABLE preflight catches view -> SQL wrapper -> custom operator -> expression index
+-- AND partitioned tables keyed on parse_address() during pre-4.0 upgrade.
+CREATE TABLE expr_idx_test (addr text, macro text);
+CREATE VIEW std_name_view AS
+    SELECT (standardize_address('us_lex', 'us_gaz', 'us_rules', '1 MAIN ST', 'BOSTON MA')).name AS n;
+CREATE FUNCTION wrap_std_name(a text, m text) RETURNS text
+    LANGUAGE sql IMMUTABLE
+    BEGIN ATOMIC
+        SELECT n FROM std_name_view LIMIT 1;
+    END;
+CREATE OPERATOR ===> (LEFTARG = text, RIGHTARG = text, FUNCTION = wrap_std_name);
+CREATE INDEX expr_idx_test_idx ON expr_idx_test ((addr ===> macro));
+CREATE TABLE part_parse_test (addr text) PARTITION BY LIST (((parse_address(addr)).country));
+DO \$\$
+BEGIN
+    BEGIN
+        ALTER EXTENSION address_standardizer UPDATE;
+        RAISE EXCEPTION 'expected STABLE preflight failure for dependent objects';
+    EXCEPTION WHEN OTHERS THEN
+        IF SQLERRM NOT LIKE '%cannot upgrade address_standardizer to STABLE%'
+           OR SQLERRM NOT LIKE '%expr_idx_test_idx%'
+           OR SQLERRM NOT LIKE '%part_parse_test%' THEN
+            RAISE;
+        END IF;
+    END;
+END
+\$\$;
+DROP TABLE part_parse_test;
+DROP TABLE expr_idx_test;
+DROP OPERATOR ===> (text, text);
+DROP FUNCTION wrap_std_name(text, text);
+DROP VIEW std_name_view;
 ALTER EXTENSION address_standardizer UPDATE;
 ALTER EXTENSION address_standardizer_data_us UPDATE;
+-- Verify a default custom insert succeeds immediately after upgrade with zero collision.
+INSERT INTO us_lex (seq, word, stdword, token) VALUES (1, 'ZZPOSTUPG37', 'ZZPOSTUPG37', 1);
 DO \$\$
 BEGIN
     IF (SELECT extversion FROM pg_extension WHERE extname = 'address_standardizer') <> '$as_version' THEN
@@ -173,6 +254,12 @@ BEGIN
     END IF;
     IF NOT EXISTS (SELECT 1 FROM us_lex WHERE word = 'ZZLEGACY37' AND is_custom) THEN
         RAISE EXCEPTION 'custom us_lex row lost during 3.7 upgrade';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM us_lex WHERE word = 'ZZHIGHID37' AND is_custom) THEN
+        RAISE EXCEPTION 'high-id custom us_lex row lost during 3.7 upgrade';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM us_lex WHERE word = 'ZZPOSTUPG37' AND is_custom) THEN
+        RAISE EXCEPTION 'post-upgrade custom us_lex insert failed';
     END IF;
     IF (SELECT name FROM standardize_address('us_lex', 'us_gaz', 'us_rules', '1 MAIN ST', 'BOSTON MA')) IS DISTINCT FROM 'MAIN' THEN
         RAISE EXCEPTION 'standardize_address failed after 3.7 upgrade';

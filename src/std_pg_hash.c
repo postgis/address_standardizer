@@ -23,6 +23,9 @@
 #include "std_pg_hash.h"
 
 /* C headers */
+#include <ctype.h>
+#include <errno.h>
+#include <limits.h>
 #include <sys/time.h>
 #include <string.h>
 #include <stdio.h>
@@ -629,14 +632,29 @@ parse_rule(char *buf, int *rule)
 	for (;;)
 	{
 		char *end;
-		int value = (int)strtol(buf, &end, 10);
+		long value;
 
-		if (end == buf)
+		while (isspace((unsigned char)*buf))
+			buf++;
+		if (*buf == '\0')
 			return nr;
+
+		errno = 0;
+		value = strtol(buf, &end, 10);
+		if (end == buf || errno == ERANGE || value < INT_MIN || value > INT_MAX)
+			return -2;
+		if (*end != '\0' && !isspace((unsigned char)*end))
+			return -2;
 		if (nr >= MAX_RULE_LENGTH)
 			return -1;
-		rule[nr++] = value;
+		rule[nr++] = (int)value;
 		buf = end;
+		if (nr == 1 && rule[0] == FAIL)
+		{
+			while (isspace((unsigned char)*buf))
+				buf++;
+			return *buf == '\0' ? nr : -2;
+		}
 	}
 }
 
@@ -903,6 +921,40 @@ fetch_rules_columns(SPITupleTable *tuptable, rules_columns_t *rules_cols)
 				 "rules column type must be: 'rule' text");
 }
 
+static int64
+parse_rule_id(const char *id_str)
+{
+	char *end;
+	long long val;
+
+	if (!id_str)
+		return -1;
+
+	while (isspace((unsigned char)*id_str))
+		id_str++;
+	if (*id_str == '\0')
+		return -1;
+
+	errno = 0;
+	val = strtoll(id_str, &end, 10);
+	if (errno == ERANGE || end == id_str)
+		return -1;
+	if (*end == '.')
+	{
+		end++;
+		if (*end != '0')
+			return -1;
+		while (*end == '0')
+			end++;
+	}
+	while (isspace((unsigned char)*end))
+		end++;
+	if (*end != '\0')
+		return -1;
+
+	return (int64)val;
+}
+
 static int
 load_rules(RULES *rules, char *tab)
 {
@@ -939,7 +991,7 @@ load_rules(RULES *rules, char *tab)
 			ereport(NOTICE, (errmsg("rules table \"%s\" does not exist", tab)));
 			return -1;
 		}
-		sql = psprintf("select rule from %s order by id", safe_tab);
+		sql = psprintf("SELECT r.id::text AS rule_id, r.rule FROM %s AS r ORDER BY r.id", safe_tab);
 	}
 
 	/* Prepare the query for the rules table. */
@@ -986,8 +1038,15 @@ load_rules(RULES *rules, char *tab)
 				for (t = 0; t < ntuples; t++)
 				{
 					int nr;
+					int prev_count;
+					char *id_str;
+					int64 rule_id;
 					HeapTuple tuple = tuptable->vals[t];
 
+					id_str = SPI_getvalue(tuple, tupdesc, 1);
+					rule_id = parse_rule_id(id_str);
+					if (id_str)
+						pfree(id_str);
 					rule = SPI_getvalue(tuple, tupdesc, rules_columns.rule);
 					if (!rule)
 					{
@@ -1003,6 +1062,16 @@ load_rules(RULES *rules, char *tab)
 						status = -1;
 						break;
 					}
+					if (nr == -2)
+					{
+						ereport(NOTICE,
+							(errmsg("invalid integer token in rule " UINT64_FORMAT ": %s",
+								total_tuples + t + 1,
+								rule)));
+						status = -1;
+						break;
+					}
+					prev_count = rules->rule_number;
 					ret = rules_add_rule(rules, nr, rule_arr);
 					if (ret != 0)
 					{
@@ -1014,6 +1083,8 @@ load_rules(RULES *rules, char *tab)
 						status = -1;
 						break;
 					}
+					if (rules->rule_number > prev_count)
+						rules_set_last_rule_id(rules, rule_id);
 				}
 			}
 			else if (status == 0)

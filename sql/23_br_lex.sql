@@ -24,6 +24,24 @@ ALTER TABLE br_lex
     ALTER COLUMN token SET NOT NULL,
     ALTER COLUMN is_custom SET NOT NULL;
 
+DO $seq_sync$
+DECLARE
+    seq_name text := pg_catalog.pg_get_serial_sequence('br_lex', 'id');
+    min_safe bigint;
+    seq_next bigint;
+BEGIN
+    IF seq_name IS NULL THEN RETURN; END IF;
+    LOCK TABLE br_lex IN EXCLUSIVE MODE;
+    SELECT GREATEST(COALESCE(max(id)::bigint + 1, 1), 1) INTO min_safe FROM br_lex;
+    IF min_safe > 2147483647 - 269 THEN
+        RAISE EXCEPTION 'cannot upgrade br_lex: custom id leaves insufficient serial capacity for 269 rows';
+    END IF;
+    EXECUTE pg_catalog.format('SELECT CASE WHEN is_called THEN last_value + 1 ELSE last_value END FROM %s', seq_name) INTO seq_next;
+    IF seq_next < min_safe OR seq_next > 2147483647 - 269 THEN
+        EXECUTE pg_catalog.format('ALTER SEQUENCE %s RESTART WITH %s', seq_name, min_safe);
+    END IF;
+END $seq_sync$;
+
 -- Default is_custom to false for shipped entries
 ALTER TABLE br_lex ALTER COLUMN is_custom SET DEFAULT false;
 
@@ -100,6 +118,7 @@ WITH t(seq,word,stdword,token) AS ( VALUES
 (1, 'CRS', 'COMERCIO RESIDENCIAL SUL', 2),
 (1, 'CS', 'CASA', 19),
 (1, 'D', 'D', 7),
+(2, 'D', 'D', 18),
 (1, 'D''', 'D', 7),
 (1, 'DA', 'DA', 7),
 (1, 'DAS', 'DAS', 7),
@@ -109,6 +128,7 @@ WITH t(seq,word,stdword,token) AS ( VALUES
 (1, 'DO', 'DO', 7),
 (1, 'DOS', 'DOS', 7),
 (1, 'E', 'E', 7),
+(2, 'E', 'E', 18),
 (1, 'EQN', 'ENTRE QUADRA NORTE', 2),
 (1, 'EQS', 'ENTRE QUADRA SUL', 2),
 (1, 'ES', 'ES', 1),
@@ -135,6 +155,7 @@ WITH t(seq,word,stdword,token) AS ( VALUES
 (1, 'JD.', 'JARDIM', 2),
 (1, 'KM', 'KM', 20),
 (1, 'L', 'LESTE', 22),
+(2, 'L', 'L', 18),
 (1, 'LAD', 'LADEIRA', 2),
 (1, 'LAD.', 'LADEIRA', 2),
 (1, 'LADEIRA', 'LADEIRA', 2),
@@ -160,21 +181,25 @@ WITH t(seq,word,stdword,token) AS ( VALUES
 (2, 'MS', 'MS', 6),
 (1, 'MT', 'MT', 1),
 (2, 'MT', 'MT', 6),
-(1, 'N', '', 19),
+(1, 'N', '', 3),
 (2, 'N', 'NORTE', 22),
-(1, 'N.', '', 19),
+(3, 'N', 'N', 18),
+(1, 'N.', '', 3),
 (1, 'NE', 'NORDESTE', 22),
-(1, 'NO', '', 19),
+(1, 'NO', '', 3),
 (2, 'NO', 'NOROESTE', 22),
 (1, 'NORDESTE', 'NORDESTE', 22),
 (1, 'NOROESTE', 'NOROESTE', 22),
 (1, 'NORTE', 'NORTE', 22),
-(1, 'NUM', '', 19),
-(1, 'NUMERO', '', 19),
+(1, 'NUM', '', 3),
+(1, 'NUMERO', '', 3),
 (1, 'NW', 'NOROESTE', 22),
-(1, 'Nº', '', 19),
-(1, 'NÚMERO', '', 19),
+(1, 'N°', '', 3),
+(1, 'Nº', '', 3),
+(1, 'NÚM', '', 3),
+(1, 'NÚMERO', '', 3),
 (1, 'O', 'OESTE', 22),
+(2, 'O', 'O', 18),
 (1, 'OESTE', 'OESTE', 22),
 (1, 'PA', 'PA', 1),
 (2, 'PA', 'PA', 6),
@@ -204,6 +229,8 @@ WITH t(seq,word,stdword,token) AS ( VALUES
 (1, 'PTE', 'PONTE', 2),
 (1, 'PÇA', 'PRACA', 2),
 (1, 'PÇA.', 'PRACA', 2),
+(1, 'Q', 'QUADRA', 2),
+(2, 'Q', 'Q', 18),
 (1, 'Q.', 'QUADRA', 2),
 (1, 'QD', 'QUADRA', 2),
 (1, 'QD.', 'QUADRA', 2),
@@ -212,6 +239,7 @@ WITH t(seq,word,stdword,token) AS ( VALUES
 (1, 'QUILÔMETRO', 'KM', 20),
 (1, 'QUIOSQUE', 'QUIOSQUE', 19),
 (1, 'R', 'RUA', 2),
+(2, 'R', 'R', 18),
 (1, 'R.', 'RUA', 2),
 (1, 'RAMPA', 'RAMPA', 2),
 (1, 'RES', 'RESIDENCIAL', 2),
@@ -232,6 +260,7 @@ WITH t(seq,word,stdword,token) AS ( VALUES
 (2, 'RS', 'RS', 6),
 (1, 'RUA', 'RUA', 2),
 (1, 'S', 'SUL', 22),
+(2, 'S', 'S', 18),
 (1, 'S/N', 'S/N', 0),
 (1, 'SALA', 'SALA', 19),
 (1, 'SC', 'SC', 1),

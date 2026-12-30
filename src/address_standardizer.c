@@ -7,7 +7,6 @@
 #include "funcapi.h"
 #include "catalog/pg_type.h"
 #include "utils/memutils.h"
-#include "executor/spi.h"
 #include "utils/builtins.h"
 #include "utils/json.h"
 
@@ -98,52 +97,6 @@ debug_rule_type_name(SYMB rule_type)
 	}
 }
 
-/*
- * The debug rule lookup returns the stored rule text. Parse the trailing
- * "<rule_type> <rule_weight>" pair from that string so the JSON does not
- * depend on internal analyzer pointers.
- */
-static bool
-debug_parse_rule_metadata(const char *rule_string, SYMB *rule_type, SYMB *rule_weight)
-{
-	const char *value_end;
-	const char *value_start;
-	char *end_ptr;
-	long parsed_value;
-
-	if (!rule_string || !rule_type || !rule_weight)
-		return false;
-
-	value_end = rule_string + strlen(rule_string);
-	while (value_end > rule_string && value_end[-1] == ' ')
-		value_end--;
-	if (value_end == rule_string)
-		return false;
-
-	value_start = value_end;
-	while (value_start > rule_string && value_start[-1] != ' ')
-		value_start--;
-	parsed_value = strtol(value_start, &end_ptr, 10);
-	if (end_ptr != value_end)
-		return false;
-	*rule_weight = (SYMB)parsed_value;
-
-	value_end = value_start;
-	while (value_end > rule_string && value_end[-1] == ' ')
-		value_end--;
-	if (value_end == rule_string)
-		return false;
-
-	value_start = value_end;
-	while (value_start > rule_string && value_start[-1] != ' ')
-		value_start--;
-	parsed_value = strtol(value_start, &end_ptr, 10);
-	if (end_ptr != value_end)
-		return false;
-	*rule_type = (SYMB)parsed_value;
-	return true;
-}
-
 static void
 append_json_string(StringInfo buf, const char *str)
 {
@@ -155,16 +108,16 @@ append_json_string(StringInfo buf, const char *str)
 	escape_json(buf, str);
 }
 
-/* Keep rule_string even when the trailing metadata is absent or malformed. */
+/* Emit rule metadata directly from the winning KW recorded on STZ::build_key. */
 static void
-debug_append_rule_metadata(StringInfo result, const char *matched_rule_string)
+debug_append_rule_metadata(StringInfo result, const KW *kw)
 {
-	SYMB rule_type;
-	SYMB rule_weight;
+	StringInfoData rule_str;
 
-	if (!matched_rule_string || matched_rule_string[0] == '\0')
+	if (!kw)
 	{
 		appendStringInfoString(result,
+				       ", \"rule_id\": -1"
 				       ", \"rule_string\": null"
 				       ", \"rule_type_code\": null"
 				       ", \"rule_type\": null"
@@ -172,23 +125,32 @@ debug_append_rule_metadata(StringInfo result, const char *matched_rule_string)
 		return;
 	}
 
-	appendStringInfoString(result, ", \"rule_string\": ");
-	append_json_string(result, matched_rule_string);
-
-	if (debug_parse_rule_metadata(matched_rule_string, &rule_type, &rule_weight))
+	initStringInfo(&rule_str);
+	if (kw->Input && kw->Output)
 	{
-		const char *rule_type_name = debug_rule_type_name(rule_type);
-
-		appendStringInfo(result, ", \"rule_type_code\": %d, \"rule_type\": ", rule_type);
-		append_json_string(result, rule_type_name);
-		appendStringInfo(result, ", \"rule_weight\": %d", rule_weight);
-		return;
+		for (int i = 0; i < kw->Length && kw->Input[i] != FAIL; i++)
+		{
+			if (i > 0)
+				appendStringInfoChar(&rule_str, ' ');
+			appendStringInfo(&rule_str, "%d", kw->Input[i]);
+		}
+		appendStringInfoString(&rule_str, " -1 ");
+		for (int i = 0; i < kw->Length && kw->Output[i] != FAIL; i++)
+		{
+			if (i > 0)
+				appendStringInfoChar(&rule_str, ' ');
+			appendStringInfo(&rule_str, "%d", kw->Output[i]);
+		}
+		appendStringInfo(&rule_str, " -1 %d %d", kw->Type, kw->Weight);
 	}
 
-	appendStringInfoString(result,
-			       ", \"rule_type_code\": null"
-			       ", \"rule_type\": null"
-			       ", \"rule_weight\": null");
+	appendStringInfo(result, ", \"rule_id\": " INT64_FORMAT, kw->rule_id);
+	appendStringInfoString(result, ", \"rule_string\": ");
+	append_json_string(result, rule_str.len > 0 ? rule_str.data : NULL);
+	pfree(rule_str.data);
+	appendStringInfo(result, ", \"rule_type_code\": %d, \"rule_type\": ", kw->Type);
+	append_json_string(result, debug_rule_type_name(kw->Type));
+	appendStringInfo(result, ", \"rule_weight\": %d", kw->Weight);
 }
 
 /* Emit every lexical interpretation that the standardizer considered. */
@@ -310,66 +272,17 @@ debug_append_candidate_rule_tokens_json(StringInfo result,
 }
 
 static void
-debug_lookup_matching_rule_json(StringInfo result,
-				const char *function_name,
-				const char *rule_sql,
-				SPIPlanPtr rule_plan,
-				StringInfo rule_stub,
-				StringInfo rule_in,
-				StringInfo rule_out)
+debug_append_candidate_rule_info(StringInfo result,
+				 StringInfo rule_stub,
+				 StringInfo rule_in,
+				 StringInfo rule_out,
+				 const STZ *candidate)
 {
-	Datum rule_values[1];
-
 	resetStringInfo(rule_stub);
 	appendStringInfo(rule_stub, "%s -1 %s -1 %%", rule_in->data, rule_out->data);
 	appendStringInfoString(result, ", \"rule_stub_string\": ");
 	append_json_string(result, rule_stub->data);
-
-	rule_values[0] = CStringGetDatum(rule_stub->data);
-	if (SPI_execute_plan(rule_plan, rule_values, NULL, true, 1) != SPI_OK_SELECT)
-		ereport(ERROR,
-			(errcode(ERRCODE_INTERNAL_ERROR),
-			 errmsg("unexpected SPI return code %d while querying rules table", SPI_result)));
-
-	elog(DEBUG2, "%s: query success, sql: %s, parameter: %s", function_name, rule_sql, rule_stub->data);
-
-	if (SPI_processed > 0 && SPI_tuptable)
-	{
-		char *matched_rule_string;
-		Datum rule_value;
-		bool isnull;
-
-		elog(DEBUG2, "%s: Processing results for: %s, rule: %s", function_name, rule_sql, rule_stub->data);
-		rule_value = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 1, &isnull);
-		if (isnull)
-		{
-			SPI_freetuptable(SPI_tuptable);
-			ereport(
-			    ERROR,
-			    (errcode(ERRCODE_NULL_VALUE_NOT_ALLOWED), errmsg("rules table lookup returned NULL id")));
-		}
-
-		appendStringInfo(result, ", \"rule_id\": " INT64_FORMAT, DatumGetInt64(rule_value));
-		rule_value = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc, 2, &isnull);
-		matched_rule_string = isnull ? NULL : TextDatumGetCString(rule_value);
-		debug_append_rule_metadata(result, matched_rule_string);
-		if (matched_rule_string)
-			pfree(matched_rule_string);
-		SPI_freetuptable(SPI_tuptable);
-		return;
-	}
-
-	/*
-	 * Some candidate paths do not correspond to a stored rule row. Keep the
-	 * candidate in the debug stream and mark the lookup miss explicitly.
-	 */
-	elog(DEBUG2, "%s: no match found for, sql: %s, parameter: %s", function_name, rule_sql, rule_stub->data);
-	appendStringInfoString(result, ", \"rule_id\": -1");
-	appendStringInfoString(result,
-			       ", \"rule_string\": null"
-			       ", \"rule_type_code\": null"
-			       ", \"rule_type\": null"
-			       ", \"rule_weight\": null");
+	debug_append_rule_metadata(result, candidate->build_key);
 }
 
 typedef struct StdAddrField {
@@ -571,6 +484,39 @@ parse_macro_input(const char *raw_macro)
 }
 
 /*
+ * Standardize a caller-supplied macro string. Brazilian gazetteers carry
+ * their own municipality, state, and nation entries, so pass the raw macro
+ * straight to std_standardize_mm() instead of running the US/CA parser.
+ */
+static bool
+should_use_raw_macro(const STANDARDIZER *std)
+{
+	return std_gazetteer_has_nation(std, "BRASIL") && !std_gazetteer_has_nation(std, "USA") &&
+	       !std_gazetteer_has_nation(std, "UNITED STATES") && !std_gazetteer_has_nation(std, "CANADA");
+}
+
+static STDADDR *
+standardize_macro_input(STANDARDIZER *std, char *micro, char *macro)
+{
+	if (macro && macro[0] != '\0' && !should_use_raw_macro(std))
+	{
+		ADDRESS *parsed_macro = parse_macro_input(macro);
+		char *postcode = build_postcode_component(parsed_macro);
+		STDADDR *stdaddr;
+
+		elog(DEBUG2, "%s: calling std_standardize('%s', ... parsed macro)", __func__, micro);
+		stdaddr =
+		    std_standardize(std, micro, parsed_macro->city, parsed_macro->st, postcode, parsed_macro->cc, 0);
+		if (postcode)
+			pfree(postcode);
+		return stdaddr;
+	}
+
+	elog(DEBUG2, "%s: calling std_standardize_mm('%s', '%s')", __func__, micro, macro ? macro : "");
+	return std_standardize_mm(std, micro, macro, 0);
+}
+
+/*
  * Diagnostic entry point that returns tokenization, rule matching, and the
  * final standardized address for either split or one-line input.
  */
@@ -587,7 +533,6 @@ debug_standardize_address(PG_FUNCTION_ARGS)
 	StringInfo macro = makeStringInfo();
 	STDADDR *stdaddr;
 	ADDRESS *parsed_address = NULL;
-	ADDRESS *parsed_macro = NULL;
 	StringInfo result = makeStringInfo();
 
 	elog(DEBUG2, "Start %s", __func__);
@@ -604,15 +549,9 @@ debug_standardize_address(PG_FUNCTION_ARGS)
 	micro = text_to_cstring(PG_GETARG_TEXT_P(3));
 
 	if ((PG_NARGS() > 4) && (!PG_ARGISNULL(4)))
-	{
 		appendStringInfoString(macro, text_to_cstring(PG_GETARG_TEXT_P(4)));
-		if (macro->len > 0)
-			parsed_macro = parse_macro_input(macro->data);
-	}
 	else
-	{
 		parsed_address = parse_address_wrapper_input(micro, &micro, macro);
-	}
 
 	appendStringInfoString(result, "\"micro\":");
 	append_json_string(result, micro);
@@ -634,20 +573,9 @@ debug_standardize_address(PG_FUNCTION_ARGS)
 		if (postcode)
 			pfree(postcode);
 	}
-	else if (parsed_macro)
-	{
-		char *postcode = build_postcode_component(parsed_macro);
-
-		elog(DEBUG2, "%s: calling std_standardize('%s', ... parsed macro)", __func__, micro);
-		stdaddr =
-		    std_standardize(std, micro, parsed_macro->city, parsed_macro->st, postcode, parsed_macro->cc, 0);
-		if (postcode)
-			pfree(postcode);
-	}
 	else
 	{
-		elog(DEBUG2, "%s: calling std_standardize_mm('%s', '%s')", __func__, micro, macro->data);
-		stdaddr = std_standardize_mm(std, micro, macro->data, 0);
+		stdaddr = standardize_macro_input(std, micro, macro->data);
 	}
 
 	{
@@ -674,37 +602,10 @@ debug_standardize_address(PG_FUNCTION_ARGS)
 			StringInfoData rule_in;
 			StringInfoData rule_out;
 			StringInfoData rule_stub;
-			StringInfo rule_sql;
-			char *safe_rultab;
-			SPIPlanPtr rule_plan = NULL;
-			Oid rule_argtypes[1] = {CSTRINGOID};
-			int spi_connect_result;
 
 			initStringInfo(&rule_in);
 			initStringInfo(&rule_out);
 			initStringInfo(&rule_stub);
-			rule_sql = makeStringInfo();
-			safe_rultab = resolve_and_quote_tabname(rultab);
-			if (!safe_rultab)
-				ereport(ERROR,
-					(errcode(ERRCODE_UNDEFINED_TABLE),
-					 errmsg("rules table \"%s\" does not exist", rultab)));
-			appendStringInfo(rule_sql,
-					 "SELECT id::bigint, rule FROM %s WHERE rule LIKE $1::varchar ORDER BY id",
-					 safe_rultab);
-
-			spi_connect_result = SPI_connect();
-			if (spi_connect_result != SPI_OK_CONNECT)
-				ereport(ERROR,
-					(errcode(ERRCODE_INTERNAL_ERROR), errmsg("could not connect to SPI manager")));
-			rule_plan = SPI_prepare(rule_sql->data, 1, rule_argtypes);
-			if (!rule_plan)
-			{
-				SPI_finish();
-				ereport(ERROR,
-					(errcode(ERRCODE_INTERNAL_ERROR),
-					 errmsg("could not prepare rules lookup query (SPI error %d)", SPI_result)));
-			}
 
 			for (int stz_no = 0; stz_no < stz_count; stz_no++)
 			{
@@ -725,13 +626,8 @@ debug_standardize_address(PG_FUNCTION_ARGS)
 				    result, &rule_in, &rule_out, stand_param, candidate);
 				if (!candidate_has_sparse_tokens)
 				{
-					debug_lookup_matching_rule_json(result,
-									__func__,
-									rule_sql->data,
-									rule_plan,
-									&rule_stub,
-									&rule_in,
-									&rule_out);
+					debug_append_candidate_rule_info(
+					    result, &rule_stub, &rule_in, &rule_out, candidate);
 				}
 				else
 				{
@@ -746,7 +642,6 @@ debug_standardize_address(PG_FUNCTION_ARGS)
 
 				appendStringInfoChar(result, '}');
 			}
-			SPI_finish();
 		}
 	}
 	appendStringInfoChar(result, ']');
@@ -818,8 +713,6 @@ standardize_address(PG_FUNCTION_ARGS)
 	STDADDR *stdaddr;
 	char **values;
 	HeapTuple tuple;
-	ADDRESS *parsed_macro = NULL;
-	char *postcode = NULL;
 
 	DBG("Start standardize_address");
 
@@ -843,21 +736,7 @@ standardize_address(PG_FUNCTION_ARGS)
 	if (!std)
 		ereport(ERROR, (errcode(ERRCODE_INTERNAL_ERROR), errmsg("could not create address standardizer")));
 
-	if (macro && macro[0] != '\0')
-		parsed_macro = parse_macro_input(macro);
-
-	if (parsed_macro)
-	{
-		postcode = build_postcode_component(parsed_macro);
-		DBG("calling std_standardize('%s', ... parsed macro)", micro);
-		stdaddr =
-		    std_standardize(std, micro, parsed_macro->city, parsed_macro->st, postcode, parsed_macro->cc, 0);
-	}
-	else
-	{
-		DBG("calling std_standardize_mm('%s', '%s')", micro, macro);
-		stdaddr = std_standardize_mm(std, micro, macro, 0);
-	}
+	stdaddr = standardize_macro_input(std, micro, macro);
 
 	DBG("back from fetch_stdaddr");
 

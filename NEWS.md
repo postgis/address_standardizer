@@ -12,9 +12,20 @@
 ### Bug Fixes
 
 - Mark `standardize_address()` and `debug_standardize_address()` as `STABLE`
-  instead of `IMMUTABLE`; drop or redesign dependent expression indexes,
-  stored generated columns, and partition keys before upgrading or restoring
-  dumps (Darafei Praliaskouski)
+  instead of `IMMUTABLE`; upgrades check `pg_depend` for dependent expression
+  indexes, stored generated columns, and partition keys (including SQL-body
+  wrappers, custom operators, and views) and fail early until they are dropped
+  or redesigned. Pre-4.0 upgrades also reject tables partitioned on
+  `parse_address()` or `strip_explicit_country()` so affected rows are
+  repartitioned; opaque string-body SQL wrappers require manual review before
+  upgrading (Darafei Praliaskouski)
+- Validate rule integers strictly in `parse_rule()`, attribute debug rules
+  directly from `build_key` without a secondary SPI `LIKE` lookup, preserve
+  Unicode/LATIN1 state boundaries and Canadian `NB` / `ON, CA` handling,
+  avoid double `# # ` unit prefixes, tighten Brazilian lexicon priorities and
+  grammar rules, pass Brazilian gazetteer macros directly to
+  `std_standardize_mm()`, sync dataset serial sequences on upgrade, and use
+  `-Wl,-dead_strip` for `test-rules-api` on Darwin (Darafei Praliaskouski)
 - Keep lexicon priorities consistent across installations
   (Darafei Praliaskouski, ported from PostGIS)
 - Accept rules with exactly 128 terms
